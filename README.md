@@ -15,12 +15,28 @@ before it is installed?**
 [**Model selector**](https://agnibha11.github.io/TinyML-Pareto/) ·
 [**Paper**](paper/latex/) ·
 [**Energy rig**](hardware/energy_rig/) ·
-[**Results**](results/) ·
-[**Interface contract**](CONTRACT.md)
+[**Results**](results/)
+
+**Agnibha Sarkar · Abhinav Yadaram · Hridayesh Kundu**
 
 </div>
 
 ---
+
+## Contents
+
+1. [Overview](#overview)
+2. [Motivation](#motivation)
+3. [Key results](#key-results)
+4. [The TrueJoule framework](#the-truejoule-framework)
+5. [Results in detail](#results-in-detail)
+6. [Hardware and firmware](#hardware-and-firmware)
+7. [Datasets](#datasets)
+8. [Repository structure](#repository-structure)
+9. [Getting started](#getting-started)
+10. [Model selector](#model-selector)
+11. [Reproducibility and limitations](#reproducibility-and-limitations)
+12. [Team](#team) · [Citation](#citation) · [Acknowledgements](#acknowledgements) · [License](#license)
 
 ## Overview
 
@@ -29,55 +45,78 @@ maintenance to machines that will never be wired to a server. Whether such a sen
 quantities that deployments rarely establish: its **accuracy on bearings it has never seen**, and the **energy its
 board actually draws**.
 
-**TrueJoule** is a verified-deployment framework for TinyML condition monitors. It admits a number into a design
-decision only if three things hold:
+**TrueJoule** is a verified-deployment framework for TinyML condition monitors. Its rule is simple: a number may
+inform a design decision only if three things hold:
 
-- the number was **measured on the board**;
+- it was **measured on the board**;
 - it comes from outputs **verified bit for bit against the host**;
 - it was **confirmed on the strictest evaluation protocol**.
 
-We applied it to tree, random-forest, MLP and fp32/int8 CNN classifiers on an **Arduino Nano 33 BLE**
-(nRF52840, Cortex-M4F at 64 MHz), using the **CWRU** and **Paderborn** bearing datasets. We then used it to build a
-self-calibrating detect-then-diagnose monitor.
+The framework has four parts:
+- a leakage-controlled **evaluation ladder**;
+- a bit-exact **board verification gate**;
+- a low-cost, GPIO-framed **INA219/ESP32 energy rig**;
+- a **self-calibrating detect-then-diagnose monitor**, designed only from numbers that passed the first three.
 
-This repository holds the complete study:
+We applied it to tree, random-forest, MLP and fp32/int8 CNN classifiers on an **Arduino Nano 33 BLE** (nRF52840,
+Cortex-M4F at 64 MHz). The models were trained on two public bearing datasets, **CWRU** and **Paderborn**. The rule
+changed the design at every step:
+- the best model differs between evaluation protocols;
+- most of the energy sits in a different place than expected;
+- a silent firmware fault appeared that no energy reading reveals;
+- the wake-up gate only works once it calibrates itself on the installed machine.
+
+This repository contains the complete study:
 - data preparation and leakage-controlled splits;
 - training and export of 88 model configurations;
-- the benchmark firmware;
-- the open INA219/ESP32 energy rig (KiCad);
-- every raw measurement;
-- the scripts that generate each number, figure and table in the paper.
+- the benchmark firmware and the logger firmware;
+- the KiCad design of the energy rig;
+- every raw measurement window;
+- the scripts that generate each number, figure and table in the paper and on the website.
+
+## Motivation
+
+A maintenance engineer can rely on an unattended monitor only if its behaviour after installation can be predicted
+before it is mounted. Four properties decide that, and common practice establishes none of them:
+
+| Property | What it requires | What deployments usually do |
+|---|---|---|
+| **Generalization** | Accuracy holds on a bearing the model has never seen | Random window splits. Overlapping windows of one recording land in both training and test sets: on CWRU, 98.1 % of random-split test windows share samples with a training window. |
+| **Energy** | The battery budget rests on what the board draws | Datasheet current × estimated latency |
+| **Fidelity** | The board computes what the host computed | Host-side accuracy only, so the deployed firmware is never checked |
+| **Adaptation** | The node adjusts to its machine without labelled fault data | A gate trained once at the factory |
+
+TrueJoule turns each property into a measured quantity before it may influence a design choice.
 
 ## Key results
 
 | Finding | CWRU | Paderborn |
 |---|---|---|
-| Models deployed and measured on the board | 80 | 80 |
-| Energy windows recorded (62 sessions, 3 repeats on different days) | 15,108 in total | |
+| Models deployed, verified and measured on the board | 80 | 80 |
+| Energy windows recorded (62 sessions, 3 repeats on different days) | 15,108 in total, 13 rejected and re-measured | |
 | Median repeat-to-repeat spread of end-to-end energy | 0.17 % | 0.14 % |
 | Kendall τ of the model ranking, leaky (P1) vs. bearing-disjoint (P3) | −0.21 | 0.15 |
 | P1 Pareto-front models still on the P3 front | 2 of 9 | 6 of 15 |
-| Best model on unseen bearings (P3) | `rf-r4-t25d6-fp32`, F1 0.742 at 90.1 µJ | `mlp-r4-h32-fp32`, F1 0.599 at 93.3 µJ |
-| Share of a decision's energy spent in the feature front end (trees / forests / MLPs) | 99.8 % / 98.3 % / 82.3 % | |
+| Best model on unseen bearings (P3) | `rf-r4-t25d6-fp32`: F1 0.742 at 90.1 µJ | `mlp-r4-h32-fp32`: F1 0.599 at 93.3 µJ |
+| Share of a decision's energy in the feature front end (trees / forests / MLPs) | 99.8 % / 98.3 % / 82.3 % | |
 | Chip-level estimate vs. measured energy | 0.31–5.35× off (rank order kept, ρ = 0.997) | |
 | Front-end saving from a float-only `log10` (R3 features) | 3.17× (157 → 49.3 µJ) | 3.14× |
 | Self-calibrating gate: false-alarm rate at an unseen load | 1.00 → 0.023 (from 1.4 s of healthy data) | |
-| Energy per window of the full monitor vs. diagnosis model alone | 4.7× lower | 1.7× lower (gate chosen after the study) |
+| Energy per window: full monitor vs. diagnosis model alone | 4.7× lower | 1.7× lower (gate chosen after the study) |
 
-**The main lessons:**
+**The five lessons:**
 
 1. **Leaky evaluation picks the wrong model.**
    - Random window splits favour a CNN (F1 1.000 on CWRU P1).
    - On unseen bearings, a random forest on envelope features wins, using 44 to 4,729 times less energy than the
      CNNs.
-2. **The front end, not the classifier, is where the energy goes.**
+2. **The front end, not the classifier, holds the energy.**
    - The front end takes 98–99.8 % of the energy of a tree or forest decision.
    - Replacing newlib's double-precision `log10f` (1,343 cycles) with a single-precision version (100 cycles) cut
      the R3 front end threefold and R3 MLPs' end-to-end energy by up to 59 %.
 3. **Verification catches what measurement cannot.**
    - An int8 kernel fault in the Arduino TFLM port failed board verification for 29 of 29 int8 models on CWRU and
-     28 of 29 on Paderborn, with class agreement as low as 63 %, while every energy reading looked normal.
-   - A two-file patch ([`firmware/patches/`](firmware/patches/)) makes the board match TensorFlow bit for bit.
+     28 of 29 on Paderborn, while every energy reading looked normal.
 4. **Estimates rank models but don't predict their energy.**
    - The pre-hardware estimate kept the measured rank order (Spearman 0.997) but was off by up to 5.35×.
    - Rebuilding the firmware image alone can move an unchanged front end by up to 20 %.
@@ -87,85 +126,387 @@ This repository holds the complete study:
 
 <div align="center">
 <img src="paper/latex/figs/fig_pareto.svg" width="88%" alt="Macro-F1 against measured end-to-end energy on the leaky (P1) and bearing-disjoint (P3) protocols">
-<br><sub><b>Figure 1.</b> Macro-F1 against measured end-to-end energy for the 80 deployed CWRU models on the leaky
-(P1) and bearing-disjoint (P3) protocols. Large markers form the Pareto front. No CNN is Pareto-optimal on either
-protocol.</sub>
+<br><sub><b>Figure 1.</b> Macro-F1 against measured end-to-end energy for the 80 deployed CWRU models, on the leaky
+(P1) and bearing-disjoint (P3) protocols. Large markers and the step line form the Pareto front, and faint markers are
+dominated models. No CNN is Pareto-optimal on either protocol.</sub>
 </div>
 
 ## The TrueJoule framework
 
-| Stage | What it does |
-|---|---|
-| **1. Evaluation ladder** | Protocols of increasing strictness. **P1** splits windows at random (leaky). **P2** holds out whole recordings (a load or operating condition). **P3** holds out whole bearings. **P4** (Paderborn) trains on artificial damage and tests on real damage. Every protocol uses 5 seeds, and P2–P4 test sets use non-overlapping windows only. A conclusion counts only if it survives the ladder, which is checked by Kendall τ, Pareto-front survival and per-family hypervolume. |
-| **2. Design space** | Five input representations: **R0** raw window (CNN input), **R1** ten time-domain statistics, **R2** R1 plus 14 log FFT band energies, **R3** 256-bin log spectrum, **R4** R1 statistics (without the mean) plus a 32-bin envelope spectrum of the 2–5 kHz band. 88 model IDs: decision trees and random forests ([emlearn](https://github.com/emlearn/emlearn)), MLPs, and 1-D CNNs in fp32, post-training int8 and quantization-aware int8 (TFLM with CMSIS-NN). |
-| **3. Verified deployment** | Before any energy window, the board runs 100 test vectors per model and must match the host: fp32 within 10⁻⁴, int8 within one quantization step with identical classes. Models that fail are not measured. |
-| **4. Energy measurement** | Energy per call E = (P̄ − P̄<sub>idle</sub>) · t / N, measured in three modes: **FRONT** (feature extraction), **RUN** (classifier) and **E2E** (both). Each mode covers N calls in a window of at least 10 s, framed by a GPIO sync pin and timed by the logger. |
-| **5. Self-calibrating monitor** | An integer stage-1 gate (Mahalanobis distance on R1 features) runs on every window and wakes the stage-2 diagnosis model only on an alarm. After installation it re-fits its healthy-state model on the device from healthy vibration alone. The hypotheses and analysis were [pre-registered](docs/cascade_preregistration.md) before the first window was measured. |
+The pipeline has five stages:
+1. Data enter the evaluation ladder.
+2. Every candidate in the design space is trained and exported.
+3. Each candidate is deployed and verified on the board.
+4. Each verified candidate is measured.
+5. The monitor is designed only from measured Pareto fronts that survive the ladder.
 
-## Hardware
+### 1. Evaluation ladder
+
+Each dataset is evaluated on protocols of increasing strictness. Every protocol runs with five seeds, and the P2–P4
+test sets contain only non-overlapping windows.
+
+| Rung | Holds out | CWRU | Paderborn |
+|---|---|---|---|
+| **P1** | nothing: random window split (leaky) | ✓ | ✓ |
+| **P2** | whole recordings | one load (4 folds) | one operating condition (4 folds) |
+| **P3** | whole physical bearings | one fault size (3 folds), the only way to hold out a bearing on CWRU | a quarter of the bearings of each class (4 folds) |
+| **P4** | damage type | — | train on artificial damage, test on real damage |
+
+A design conclusion is accepted only if it survives the ladder. This is tested in three ways:
+- **Rank agreement:** Kendall τ of the models' macro-F1 between rungs.
+- **Front survival:** whether Pareto-optimal models stay Pareto-optimal from P1 to P3.
+- **Family hypervolume:** the hypervolume of each model family on (1 − F1, log₁₀ energy, log₁₀ flash), normalized per
+  protocol.
+
+### 2. Design space
+
+**Input representations.** Five representations cover the designs used in TinyML condition monitoring. All of them
+are computed on the board from a 1024-sample window:
+
+| ID | Representation | Size |
+|---|---|---|
+| **R0** | normalized raw window (CNN input) | 1024 |
+| **R1** | time-domain statistics (RMS, kurtosis, crest factor, …) | 10 |
+| **R2** | R1 + log band energies of a Hann-windowed 1024-point FFT (0–5.25 kHz) | 24 |
+| **R3** | log magnitude spectrum | 256 |
+| **R4** | R1 without its mean + log envelope spectrum of the demodulated 2–5 kHz band, which carries the bearing defect frequencies | 41 |
+
+Removing the mean from R4 is a leakage decision. The mean is the accelerometer's DC offset, and it fingerprints the
+recording: one held-out file sits 16.6 σ outside the training range. With the mean, R4 MLPs reach macro-F1 0.339 on
+P2; without it, 0.899.
+
+**Model families.** There are 88 model IDs, of which 80 fit the board's 1 MB flash and 256 KB RAM:
+
+| Family | Inputs | Sizes | Precision | Runtime on the board |
+|---|---|---|---|---|
+| Decision tree (`dt`) | R1, R2, R4 | depth 4, 6, 8, 12 | fp32 | emlearn (C, inline) |
+| Random forest (`rf`) | R1, R2, R4 | 5, 10, 25 trees × depth 6, 10 | fp32 | emlearn, hard majority vote |
+| MLP (`mlp`) | R2, R3, R4 | 16–128 units, one or two hidden layers | fp32, PTQ int8, QAT int8 | TFLM + CMSIS-NN |
+| 1-D CNN (`cnn`) | R0 | 4 widths (×0.25 to ×2) × 2 or 4 blocks | fp32, PTQ int8, QAT int8 | TFLM + CMSIS-NN |
+
+A model ID encodes everything, e.g. `rf-r4-t25d6-fp32` (random forest, R4, 25 trees of depth 6, fp32) or
+`cnn-r0-w050d4-int8qat`. Accuracy is the host macro-F1 averaged over folds and seeds:
+- neural-network scores come from the exported `.tflite` file run in the TFLite interpreter;
+- forest scores use the deployed emlearn rule (hard majority vote, not scikit-learn's probability averaging).
+
+The host therefore scores exactly the function the board computes.
+
+### 3. Verified deployment
+
+Host accuracy describes the board only if the board computes the same function. Before any energy window, the
+**VERIFY** gate does the following:
+1. It sends 100 test vectors (10 per class) to the board.
+2. It compares the board's outputs with the host reference: fp32 must agree within 10⁻⁴; int8 must agree within one
+   quantization step and give identical classes.
+3. Models that fail are not measured until they are fixed.
+
+The int8 reference is the TFLite reference-kernel output, which TFLM must reproduce bit for bit.
+
+### 4. Energy measurement
+
+Energy is measured in three modes:
+- **FRONT:** the feature front end only;
+- **RUN:** the classifier on stored features;
+- **E2E:** both together.
+
+Each mode covers N calls in a window of at least 10 s, preceded by an IDLE window. The firmware raises its D2 pin for
+exactly the measured interval, so the board and the logger time the same window. The dynamic energy per call is
 
 <div align="center">
-<img src="hardware/energy_rig/preview/tinyml_energy_rig_preview.png" width="80%" alt="Schematic of the INA219/ESP32 energy rig">
-<br><sub><b>Figure 2.</b> Schematic of the energy rig as built. The Nano's USB VBUS line passes the INA219 shunt, and an ESP32 logs power at
-about 1 kHz over windows framed by the Nano's D2 pin.</sub>
+
+E = (P̄ − P̄<sub>idle</sub>) · t / N
+
+</div>
+
+with t timed by the logger. A window is rejected and repeated (up to three times) if any of these happens:
+- the logger and board durations differ by more than 0.1 %;
+- the INA219 overflows;
+- the record is incomplete;
+- t < 10 s.
+
+Five stored inputs are measured per mode. The whole campaign was repeated three times on different days.
+
+### 5. Self-calibrating detect-then-diagnose monitor
+
+Faults are rare, so the monitor runs a cheap **stage-1 gate** on every window and wakes the **stage-2 diagnosis
+model** only on an alarm. For fault prevalence π, the expected energy per window is
+
+<div align="center">
+
+E(π) = E₁ + [π · TPR + (1 − π) · FPR] · E₂
+
+</div>
+
+The gate pays off only if its false-alarm rate is low **on the installed machine**, where no fault data will ever
+exist. The TrueJoule gate therefore keeps one factory constant (the ratio of its threshold to the median healthy
+distance) and learns the rest on the device:
+
+1. **Calibrate once, at installation.**
+   - Read n healthy windows; n = 16 is 1.4 s of vibration.
+   - Compute the R1 statistics in exact integer arithmetic on the raw int16 samples.
+   - Update the mean and covariance with Welford's algorithm, then store a Cholesky factor of the inverse covariance.
+   - Set the threshold to the factory ratio × the median healthy Mahalanobis distance.
+2. **Monitor every window.**
+   - Score the Mahalanobis distance to the healthy state.
+   - If it exceeds the threshold, run the stage-2 model on the window, reusing the gate's R1 features.
+
+The hypotheses, gates, thresholds and analysis of the monitor study were fixed in a
+[pre-registered protocol](docs/cascade_preregistration.md), committed before the first cascade window was measured.
+
+## Results in detail
+
+### Which models survive the evaluation ladder
+
+On P1, the most accurate CWRU model is a CNN (`cnn-r0-w050d4-fp32`, F1 1.000 at 5,856 µJ). A forest
+(`rf-r2-t5d10-fp32`) comes within 0.01 F1 of it for 103× less energy.
+
+On P3, the best model is a random forest on envelope features (`rf-r4-t25d6-fp32`, F1 0.742 at 90.1 µJ), against
+0.594 for the best CNN. The ladder is not a uniform discount, because it reorders the models:
+- Only 2 of the 9 CWRU P1-front models remain on the P3 front (6 of 15 on Paderborn).
+- Kendall τ between the P1 and P3 rankings is −0.21 on CWRU and 0.15 on Paderborn (−0.07 between P1 and P4).
+- The median macro-F1 loss from P1 to P3 is 0.407 on CWRU: smallest for trees (0.281) and largest for CNNs (0.424).
+
+Rankings also don't carry across datasets. τ between the CWRU and Paderborn P3 rankings is 0.09, and the best CWRU P3
+model ranks 49th of 80 on Paderborn. Paderborn's family hypervolume ranking moves from DT > MLP > RF > CNN on P1 to
+MLP > RF > DT > CNN on P3, where the envelope-feature MLP `mlp-r4-h32-fp32` leads.
+
+**A monitor must therefore be selected on the strictest rung of its own machine's data.** Selecting on P1 would have
+shipped a CNN that costs 44–4,729× the cheapest tree.
+
+### Where the energy of a decision goes
+
+Measured cost per family on CWRU (Paderborn energies agree within a few per cent). F1 is the best macro-F1 on P1 / P3:
+
+| Family | Models | E2E energy (µJ) | Latency (ms) | Flash (KB) | F1 CWRU | F1 Paderborn |
+|---|---|---|---|---|---|---|
+| Decision tree | 12 | 13.7 – 88.8 | 0.64 – 3.9 | 0.24 – 2.1 | 0.989 / 0.719 | 0.921 / 0.519 |
+| Random forest | 18 | 14.3 – 90.4 | 0.65 – 4.0 | 2.4 – 48 | 0.997 / 0.742 | 0.939 / 0.573 |
+| MLP | 26 | 59.4 – 307 | 2.7 – 14 | 3.2 – 135 | 1.000 / 0.653 | 0.967 / 0.599 |
+| CNN | 24 | 607 – 64,757 | 28 – 2,619 | 4.0 – 324 | 1.000 / 0.594 | 0.965 / 0.520 |
+
+For trees and forests the classifier is almost free:
+- A tree inference costs 0.089–0.11 µJ and a forest 0.21–1.3 µJ.
+- The front end therefore accounts for 99.8 % and 98.3 % of their energy.
+- The representation alone sets the energy tier: R1 13.6 µJ, R2 55.9 µJ, R4 86.4 µJ, R3 157 µJ.
+
+MLPs spend 82.3 % of their energy in the front end. CNNs (0.61–65 mJ) spend almost all of theirs in inference.
+
+<div align="center">
+<img src="paper/latex/figs/fig_energy.svg" width="70%" alt="Front-end share of energy and front-end energy per representation">
+<br><sub><b>Figure 2.</b> (a) Front-end share of measured E2E energy against E2E energy (CWRU). (b) Measured
+front-end energy per representation with the newlib <code>log10f</code> and with a float-only logarithm.</sub>
+</div>
+
+**One library call made the front end three times more expensive.** The R3 cost traced to the GCC 7 newlib `log10f`,
+which computes in double precision in software on the single-precision FPU (1,343 cycles per call). A float-only
+logarithm takes 100 cycles, with an error below 5 × 10⁻⁷. The firmware enables it with `FE_FLOAT_LOG`
+(`tools/build_flash.py --float-log`). Its effect:
+
+| Front end | Logarithms per window | Energy saved |
+|---|---|---|
+| R2 | 14 | 11 % |
+| R4 | 32 | 17 % |
+| R3 | 256 | 68 % (3.17×); up to 59 % of R3 MLPs' end-to-end energy |
+
+The measured time saved matches the cycle count to within about 2 %. R0 and R1 contain no logarithm, yet a single R0
+or R1 front end moves by up to 20 % between firmware builds: rebuilding the image changes where code sits in flash,
+and with it the time and power of unchanged code. TrueJoule treats the firmware image as a systematic and reports
+both builds.
+
+### Why the energy must be measured
+
+Before the board was available, every model had been costed in the usual way: an instruction-accurate emulator, a
+Cortex-M4 cycle model and datasheet power ([`tools/vmcu/`](tools/vmcu/)). Against the board, that estimate:
+- **orders** the models well (Spearman ρ = 0.997);
+- **misses** their energy by 0.31–5.35× (median 2.83×), and the error depends on the family: trees and forests are at
+  2.53–3.15×, int8 networks above that, and fp32 CNNs below 1×;
+- **misses latency** by 0.13–2.48×. The largest CNN was predicted at 20.9 s per inference and takes 2.62 s.
+- **changes the front:** with estimated energy, 3 models change Pareto status on the CWRU P3 front and 9 on the
+  Paderborn P3 front. No single correction factor repairs this.
+
+<div align="center">
+<img src="paper/latex/figs/fig_est.svg" width="70%" alt="Measured against estimated energy, and the ratio per family">
+<br><sub><b>Figure 3.</b> (a) Measured against chip-level estimated E2E energy (CWRU). (b) Measured/estimated ratio
+per family for energy and latency.</sub>
+</div>
+
+### What verification caught
+
+| Pitfall | Effect | Found by |
+|---|---|---|
+| Per-channel int8 dense layers handled with one multiplier in the Arduino TFLM port | wrong int8 outputs, class agreement as low as 63 %, energy unchanged | VERIFY |
+| int8 MEAN (global average pooling) rounding | 1 LSB off in 3–6 % of pooled values | layer-wise VERIFY |
+| newlib `log10f` in double precision | R3 front end 3.17× too costly | estimate audit |
+| Firmware image layout | same front end moves up to ±20 % | repeated builds |
+| Random-forest soft vs. hard voting | host and board predictions differ | emulator VERIFY |
+
+The most consequential fault is silent. On the unpatched library, VERIFY passed every fp32 network and tree, but it
+failed 29 of 29 int8 models on CWRU and 28 of 29 on Paderborn. The energy campaign could never have noticed. Patched
+and unpatched int8 energies differ by a factor of only 0.972–1.014, because the fault changes the arithmetic, not
+the amount of work.
+
+A two-file patch ([`firmware/patches/`](firmware/patches/), applied with `tools/chirale_lib.py`) fixes both int8
+issues. After it, 50 of 50 TFLM models pass on both datasets with bit-exact int8 outputs. Without the VERIFY gate, a
+measurement study would have reported correct costs for incorrect models.
+
+### The self-calibrating monitor on the board
+
+We compared six stage-1 gates, all on integer R1 features and over three repeats per dataset:
+
+| Gate | Design |
+|---|---|
+| G1 | depth-limited decision tree |
+| G2, G3 | factory-fitted, healthy-only Mahalanobis gates |
+| G4 | G1 or G2, alarm only if confirmed on two consecutive windows |
+| **G5** | **self-calibrating Mahalanobis gate (TrueJoule)** |
+| G6 | G5 on R1 plus band features (chosen after the study, reported as such) |
+
+**Fidelity.**
+- All 1,046 CWRU and 1,342 Paderborn board alarms agreed with the host, including after on-device calibration.
+- A gate decision costs 7.7–9.8 µJ per window.
+
+**CWRU.**
+- At the unseen load of the deployed split, the factory healthy-only gates raise an alarm on every healthy window
+  (FPR 1.00), and the tree gate on 42 % of them.
+- After re-fitting on 1.4 s of healthy vibration, G5 reaches FPR 0.023 at TPR 0.999. Across all P2 folds, FPR falls
+  from 0.26 to 0.075.
+- At 1 % fault prevalence, the monitor spends 12.3 µJ per window against 58.0 µJ for the diagnosis model alone, a
+  4.7× reduction.
+- The one-time calibration is repaid after about 8 windows.
+
+**Paderborn.**
+- The pre-registered gate selection failed: every candidate with TPR ≥ 0.98 had FPR 1.0. The cascade therefore cost
+  102 µJ against 93 µJ for the model alone.
+- G6 gives FPR 0.012 on P3 and 0.016 on the held-out P4, at 54.2 µJ per window (1.7× lower).
+
+**Failed predictions.** Two pre-registered prediction tests failed, and both stay reported in the paper:
+- the additivity of gate and model energy;
+- the prediction of stream energy within 3 %.
+
+The additivity failures and the CWRU stream failures trace to the firmware-image systematic described above. The
+remaining Paderborn stream overhead is attributed, untested, to reading stream windows from flash.
+
+**Lifetime.** Duty-cycled at one window per second, monitoring adds only 0.066 J/h (CWRU) and 0.244 J/h (Paderborn)
+to a board that idles at about 68 J/h. With this monitor, the node's lifetime is set by its sleep power, not by
+diagnosis.
+
+<div align="center">
+<img src="paper/latex/figs/fig_cascade.svg" width="70%" alt="Gate energy and false-alarm rate, and monitor energy per window">
+<br><sub><b>Figure 4.</b> (a) Measured stage-1 energy and false-alarm rate at the unseen load for the CWRU gates. (b)
+Energy per window at 1 % fault prevalence; dashed line: stage-2 model alone.</sub>
+</div>
+
+### Design guidelines
+
+1. **Select on the strictest rung of the ladder for the target dataset.** On unseen bearings, a forest on R2/R4
+   features (CWRU, 90.1 µJ per decision) or an envelope-feature MLP (Paderborn, 93.3 µJ) dominates.
+2. **Optimize the front end before the classifier.** It holds most of the energy, and one C-library call changed it
+   threefold.
+3. **Verify outputs on the board before measuring**, especially for int8 models.
+4. **Treat estimates as rankings, not budgets**, and treat the firmware image as a systematic.
+5. **Calibrate the wake-up gate on the installed machine.** A factory gate can cost more than no gate at all.
+
+## Hardware and firmware
+
+### Energy rig
+
+<div align="center">
+<img src="hardware/energy_rig/preview/tinyml_energy_rig_preview.png" width="85%" alt="Schematic of the INA219/ESP32 energy rig">
+<br><sub><b>Figure 5.</b> Schematic of the energy rig as built (KiCad). The Nano's USB VBUS line passes the INA219
+shunt, and the ESP32 logs power over windows framed by the Nano's D2 pin.</sub>
 </div>
 
 | Component | Role |
 |---|---|
-| Arduino Nano 33 BLE (nRF52840, Cortex-M4F, 64 MHz, crystal clock) | device under test; runs `firmware/bench` |
-| INA219 module, on-board R100 shunt (calibrated effective 0.1139 Ω) | bus voltage and current at the 5 V USB input |
-| ESP32 NodeMCU-32S | logger: integrates power per window (`logger/`) |
-| 100 Ω / 100 kΩ resistors | sync line from Nano D2 to ESP32 IO4 |
-| 1 kΩ and 100 Ω ±1 % resistors | shunt calibration loads |
+| Arduino Nano 33 BLE (nRF52840, Cortex-M4F, 64 MHz) | device under test; runs `firmware/bench`; clocked from its crystal, because the default RC oscillator ran 0.77 % fast |
+| INA219 module, on-board R100 shunt | bus voltage and shunt current at the Nano's 5 V USB input, read at about 1 kHz over I²C |
+| ESP32 NodeMCU-32S | logger (`logger/`): integrates power over each window and timestamps it |
+| 100 Ω + 100 kΩ | sync line: Nano D2 → 100 Ω → ESP32 IO4 with a 100 kΩ pull-down and a 100 ms glitch filter |
+| 1 kΩ and 100 Ω, ±1 % | calibration loads for the shunt |
 
-KiCad project, bill of materials, wiring and bring-up notes:
-- [`hardware/energy_rig/`](hardware/energy_rig/)
-- [`docs/energy_rig_bringup.md`](docs/energy_rig_bringup.md)
+**How the measurement works.**
+- **Power path:** the laptop powers the Nano through a USB cable whose VBUS wire is cut and routed through the shunt.
+  The data lines carry the commands and the VERIFY transfers.
+- **Calibration:** the shunt was calibrated against the ±1 % resistors to an effective 0.1139 Ω. The residual ±1.2 %
+  uncertainty scales every energy equally, so it leaves every comparison unchanged.
+- **Idle power:** 18.78 mW, with a 5th–95th percentile range of 18.55–18.88 mW.
+- **What is included:** energy is measured at the USB input, so it includes the board's regulator and clock tree.
+  That is the energy a board-level designer pays.
 
-Energies are board-level, measured at the USB input, so they include the regulator and the clock tree.
+More detail:
+- [`hardware/energy_rig/`](hardware/energy_rig/): KiCad project, bill of materials and wiring;
+- [`docs/energy_rig_bringup.md`](docs/energy_rig_bringup.md): the bring-up and calibration log.
+
+### Benchmark firmware
+
+The bench firmware (`firmware/bench/`) holds a **bundle** of models, chosen at build time by `tools/build_flash.py`.
+It contains:
+- the C front ends (R0–R4) on CMSIS-DSP;
+- emlearn trees and forests;
+- a TFLM runtime with an explicit five-operator resolver (`CONV_2D`, `FULLY_CONNECTED`, `MAX_POOL_2D`, `MEAN`,
+  `SOFTMAX`).
+
+Every image reports the git hash it was built from, and every measurement row stores that hash.
+
+The host drives the board over a line-based serial protocol. The board never prints unless it is replying:
+
+| Command | Action |
+|---|---|
+| `PING` | report the firmware hash and the number of models |
+| `LIST`, `SEL <k>` | list the models in the bundle; set up model k |
+| `INPUT <j>` | select one of five stored input windows |
+| `IDLE <ms>` | idle window with D2 high (the idle-power reference) |
+| `FRONT <N>`, `RUN <N>`, `E2E <N>` | N front-end calls, inferences, or both, inside one D2-framed window |
+| `LAT [reps]` | cycle-accurate latency with the DWT counter |
+| `VERIFY` | receive 100 test vectors and return the outputs for comparison with the host |
+
+The firmware core also compiles for the PC (`firmware/tests/host_sim`), so the host tools and the protocol are tested
+without a board.
 
 ## Datasets
 
 | Dataset | Content | Classes | Protocols |
 |---|---|---|---|
-| [CWRU](https://engineering.case.edu/bearingdatacenter) | 40 drive-end recordings; normal, inner-race, ball and outer-race faults of three sizes, at four loads | 10 | P1, P2 (hold out a load), P3 (hold out a fault size, i.e. the physical bearing) |
-| [Paderborn KAt](https://mb.uni-paderborn.de/kat/datacenter) | 32 bearings (6 healthy, 12 artificial damage, 14 real damage) under four operating conditions | 3 | P1, P2 (hold out a condition), P3 (hold out bearings), P4 (artificial → real damage) |
+| [CWRU](https://engineering.case.edu/bearingdatacenter) | 40 drive-end recordings: normal, inner-race, ball and outer-race faults of three sizes at four loads, one physical bearing per class | 10 | P1, P2, P3 |
+| [Paderborn KAt](https://mb.uni-paderborn.de/kat/datacenter) | 32 bearings (6 healthy, 12 with artificial and 14 with real damage from accelerated lifetime tests) under four operating conditions | 3 (healthy, inner race, outer race) | P1, P2, P3, P4 |
 
 Preprocessing is the same for both datasets:
 - resample to 12 kHz;
-- one zero-phase 5 kHz low-pass FIR filter;
+- apply one zero-phase 5 kHz low-pass FIR filter;
 - cut into 1024-sample windows (85.3 ms).
 
-The common filter matters. Without it, a recorder artefact above 5.5 kHz that appears only in the CWRU fault files
-separates normal from faulty data on its own.
+The common filter matters. Without it, energy above 5.5 kHz that appears only in the CWRU fault files (an artefact of
+the recorder's anti-alias roll-off) separates normal from faulty data on its own.
 
-The datasets are not redistributed here. The scripts below download them and rebuild identical windows and splits.
+The deployed instances were trained on CWRU P2 fold 0 and Paderborn P3 fold 0. The datasets are not redistributed
+here; the scripts below download them and rebuild identical windows and splits.
 
 ## Repository structure
 
 ```
 TinyML-Pareto/
-├── ml/                 data preparation, splits, features, training, export, statistics, cascade
+├── ml/                 data preparation, splits, features, training, export, statistics, cascade design
 ├── configs/            one YAML per model configuration
 ├── models/             registry.csv and the exported models (.tflite, emlearn headers)
-├── handoff/            class map, feature spec, normalisation constants, test vectors (ML -> firmware)
-├── splits/             split definitions per protocol (README.md lists sizes)
+├── handoff/            class map, feature spec, normalization constants, test vectors (ML -> firmware)
+├── splits/             split definitions per protocol (README.md lists the sizes)
 ├── firmware/
-│   ├── bench/          benchmark firmware for the Nano 33 BLE (serial protocol, front ends, TFLM, emlearn)
-│   ├── patches/        Chirale TFLM int8 patch (per-channel FULLY_CONNECTED, MEAN)
-│   └── VERSIONS.md     pinned toolchain; every byte and microsecond was measured with these versions
+│   ├── bench/          benchmark firmware for the Nano 33 BLE: serial protocol, front ends, TFLM, emlearn, cascade
+│   ├── patches/        int8 patch for the Chirale TFLM library (per-channel FULLY_CONNECTED, MEAN)
+│   ├── tests/          PC build of the firmware core for host-side tests
+│   └── VERSIONS.md     pinned toolchain: every byte and microsecond was measured with these versions
 ├── logger/             ESP32 INA219 logger firmware
 ├── hardware/energy_rig KiCad project, BOM and wiring of the energy rig
-├── tools/              board wrapper (dut.py), campaign runner (measure.py), bundling and flashing,
-│                       rig pre-flight, virtual Cortex-M4 (vmcu/), fixed-point front ends (fxfe/), Paderborn runner (pu/)
-├── results/            script-written outputs only: cwru/, pu/ (same layout), vmcu/, vrig/, figs/
-├── paper/latex/        the paper (IEEEtran); scripts/make_numbers.py and make_figs.py generate every number and figure
-├── docs/               website (model selector), pre-registration, rig bring-up, related-work notes
-├── tests/              host-side tests (pytest), including the firmware core compiled for the PC
-└── CONTRACT.md         interfaces between workstreams: formats, serial protocol, sync pin
+├── tools/              board wrapper (dut.py), campaign runner (measure.py), board verification, bundling and
+│                       flashing, rig pre-flight, virtual Cortex-M4 (vmcu/), fixed-point front ends (fxfe/),
+│                       Paderborn runner (pu/), website builder (make_selector.py)
+├── results/            script-written outputs only: cwru/ and pu/ (same layout), vmcu/, vrig/, figs/
+├── paper/latex/        the paper (IEEEtran); scripts/ generate every number and figure from results/
+├── docs/               website (model selector), monitor pre-registration, rig bring-up, related-work notes
+└── tests/              host-side tests (pytest)
 ```
 
-The index of every result file is [`results/README.md`](results/README.md).
+[`results/README.md`](results/README.md) indexes every result file and the script that writes it.
 
 ## Getting started
 
@@ -185,7 +526,7 @@ python ml/env_smoke_test.py                                       # ~1 min; must
 python -m pytest tests/                                           # host tools against a simulated board
 ```
 
-### 2. Data and model training (host only, no hardware)
+### 2. Data and model training (host only, no hardware needed)
 
 ```bash
 python ml/prepare_data.py                 # downloads the 40 CWRU files, writes data/processed/
@@ -197,17 +538,15 @@ python ml/train.py --families mlp cnn --seeds 0 1 2 3 4 --shard 0/2 &   # two sh
 python ml/train.py --families mlp cnn --seeds 0 1 2 3 4 --shard 1/2
 python ml/export.py                       # models/, registry.csv, handoff/ constants and test vectors
 python ml/stats.py                        # summaries, Pareto fronts, hypervolume, Kendall tau, figures
+python ml/cascade.py                      # detect-then-diagnose gate design on the host
 ```
-
-Neural-network scores come from the exported `.tflite` files run in the TFLite interpreter. Random-forest scores use
-the deployed emlearn rule (hard majority vote). Host accuracy is therefore exactly what the board computes.
 
 If the CWRU server blocks the download, place the 40 `.mat` files in `data/raw/` by hand (`97.mat` … `237.mat`).
 Alternatively, use the `srigas/cwru_bearing_numpy` repackaging:
 `python ml/prepare_data.py --source npz --npz-dir <clone>/Data`.
 
-**Paderborn.** One command downloads the 32 archives (5.4 GB), prepares the data and trains every model. It resumes
-after interruption and uses an NVIDIA GPU for the CNNs when one is available:
+**Paderborn.** One command downloads the 32 archives (5.4 GB), prepares the data and trains every model. If it is
+interrupted, it resumes where it stopped.
 
 ```bash
 sudo apt install libarchive-tools          # RAR extractor
@@ -218,8 +557,7 @@ python tools/pu/run_pu.py --status         # progress, from another terminal
 For an NVIDIA GPU, only the driver is needed (`nvidia-smi` must list the card), plus
 `uv pip install "tensorflow[and-cuda]==2.18.1"`. TensorFlow then brings its own CUDA 12 and cuDNN 9. Without a GPU,
 the CNNs train on the CPU, several times slower. See [`tools/pu/README.md`](tools/pu/README.md) for a 10-minute trial
-run and the output layout. The same
-code serves both datasets, selected with `TINYML_DATASET=cwru|pu`.
+run and the output layout. The same code serves both datasets, selected with `TINYML_DATASET=cwru|pu`.
 
 ### 3. Firmware and on-board measurement
 
@@ -229,23 +567,19 @@ The toolchain is pinned in [`firmware/VERSIONS.md`](firmware/VERSIONS.md):
 - libraries Chirale_TensorFlowLite 2.0.0 (with the int8 patch), Arduino_CMSIS-DSP 5.7.0 and emlearn 0.23.2.
 
 ```bash
-python tools/chirale_lib.py apply           # apply the int8 patch to the installed TFLM library
-python tools/build_flash.py <bundle> --port /dev/ttyACM0   # build and flash one model bundle (git-hash stamped)
-python tools/dut.py /dev/ttyACM0 PING       # board check
-python tools/measure.py --dry-run           # full campaign against a simulated board and logger
+python tools/chirale_lib.py apply                         # apply the int8 patch to the installed TFLM library
+python tools/build_flash.py <bundle> --port /dev/ttyACM0  # build and flash one model bundle (git-hash stamped)
+python tools/dut.py /dev/ttyACM0 PING                     # board check
+python tools/measure.py --dry-run                         # full campaign against a simulated board and logger
 ```
 
-A campaign runs VERIFY before any energy window. It rejects and repeats a window if:
-- the logger and board durations differ by more than 0.1 %;
-- the INA219 overflows;
-- the record is incomplete.
-
-Rows are appended to `results/<dataset>/hardware/hw_measurements.csv`, and no row is ever edited by hand.
+A campaign runs VERIFY before any energy window. It appends every window to
+`results/<dataset>/hardware/hw_measurements.csv`, rejected windows included, and no row is ever edited by hand.
 
 ### 4. Virtual Cortex-M4 (optional)
 
 [`tools/vmcu/`](tools/vmcu/) compiles the deployable code for Cortex-M4F and runs it in QEMU with an
-instruction-counting plugin and a cycle model. It gives pre-hardware latency, memory and feature-parity checks.
+instruction-counting plugin and a cycle model. It provides pre-hardware latency, memory and feature-parity checks.
 
 ### 5. Regenerate the paper and the website
 
@@ -262,40 +596,48 @@ typed by hand.
 
 The [**interactive model selector**](https://agnibha11.github.io/TinyML-Pareto/) turns the measurements into a
 deployment decision:
-1. Pick a dataset and the evaluation protocol to trust.
+1. Pick a dataset and the evaluation protocol you trust.
 2. Give a RAM and flash budget, an inference rate, a battery and a target lifetime.
 
-It removes every model that cannot meet the budget and recommends the most accurate one left. It also shows where a
-window's energy goes, the Pareto front, what the pre-hardware estimate would have chosen, and the self-calibrating
-gate. You can share a setup as a link and download the table as CSV.
+It removes every model that cannot meet the budget and recommends the most accurate one left. It also shows:
+- where a window's energy goes (gate, front end, classifier);
+- the Pareto front;
+- what the pre-hardware estimate would have chosen;
+- the float-only `log10` build;
+- the measured self-calibrating gate.
 
-## Reproducibility
+You can share a setup as a link and download the table as CSV.
 
+## Reproducibility and limitations
+
+**Reproducibility.**
 - **Every number is script-generated.** `results/` holds only script-written files, and the paper reads all of its
   numbers from `numbers.tex`, which `make_numbers.py` generates from `results/`.
 - **Pinned environment.**
   - `requirements-lock.txt` fixes the Python environment.
   - `firmware/VERSIONS.md` fixes the compiler, cores and libraries.
   - Each firmware image reports its git hash, and every measurement row stores it.
-- **Raw data released.** All energy windows, rejected ones included, are in `results/*/hardware/`, together with the
-  session logs, firmware build records and board verification results.
-- **Pre-registration.** The monitor evaluation followed a protocol committed before measurement. Two of its prediction
-  tests failed, and both stay reported in the paper.
+- **Raw data released.** All 15,108 energy windows are in `results/*/hardware/`, together with the session logs,
+  firmware build records and board verification results.
+- **Repeatability.** The median repeat-to-repeat CV of E2E energy is 0.17 % (worst 0.91 %), so differences above
+  about 1 % are real. E2E equals FRONT + RUN within a median of 0.13 %.
+- **Pre-registration.** The monitor evaluation followed a protocol committed before measurement. Its failed
+  prediction tests are reported.
 
 **Limitations.**
-- Energies are measured at the 5 V USB input of a single board.
+- Energies are board-level, at the 5 V USB input of one board; core-rail energies are lower.
 - The shunt was calibrated without a precision multimeter.
-- CWRU has one bearing per class, so its P3 normal class is split by load.
+- CWRU has one bearing per class, so its P3 normal class is split by load. CWRU gate choices also used test-split
+  host scores, so the detection claims rest on Paderborn's held-out P4.
 - Costs come from one deployed instance per architecture.
+- The fp32 CNN energies of the first three repeats carry a ±2 % library-layout systematic.
+- The Paderborn G6 gate was chosen after the study.
 
 ## Team
 
-Course project for **EEE G513**, BITS Pilani, K K Birla Goa Campus. The work was split into three workstreams; their
-interfaces are fixed in [`CONTRACT.md`](CONTRACT.md).
-
-| Member | Workstream |
+| Member | Contribution |
 |---|---|
-| **Agnibha Sarkar** | Machine learning and data: datasets, splits, features, training, export, host statistics |
+| **Agnibha Sarkar** | Machine learning and data: datasets, leakage-controlled splits, features, training, export, host statistics |
 | **Abhinav Yadaram** | Embedded firmware: benchmark firmware, serial protocol, bundling and flashing |
 | **Hridayesh Kundu** | Measurement and paper: energy rig, ESP32 logger, measurement campaign, analysis, paper |
 
