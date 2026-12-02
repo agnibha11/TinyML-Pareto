@@ -19,31 +19,56 @@ before it is installed?**
 
 **Agnibha Sarkar · Abhinav Yadaram · Hridayesh Kundu**
 
+<sub>A manuscript describing this work is in preparation. The code, rig design and all measurement data are
+released here.</sub>
+
 </div>
+
+---
+
+## Abstract
+
+Battery-powered vibration sensors that diagnose bearing faults on their own microcontroller could bring predictive
+maintenance to machines that will never be wired to a server. Whether such a sensor can be trusted rests on two
+quantities that deployments rarely establish: its accuracy on bearings it has never seen, and the energy its board
+actually draws. **TrueJoule** is a verified-deployment framework for TinyML condition monitors. It couples a
+leakage-controlled evaluation ladder, bit-exact verification of the board against the host and a low-cost
+GPIO-framed energy rig, and uses them to build a self-calibrating detect-then-diagnose monitor.
+
+We applied TrueJoule to 80 deployable tree, forest, MLP and fp32/int8 CNN classifiers per dataset on an Arduino Nano
+33 BLE, with the CWRU and Paderborn bearing datasets, and recorded 15,108 energy windows over three repeats with a
+median repeat-to-repeat spread of 0.17 %. The main findings:
+- Holding out whole bearings reverses the model ranking (Kendall τ = −0.21 on CWRU), and only 2 of the 9 models on
+  the leaky Pareto front remain on the bearing-disjoint front.
+- The feature front end, not the classifier, accounts for 99.8 % of a decision tree's energy.
+- Chip-level energy estimates are off by 0.31–5.35× even though they rank the models almost perfectly.
+- Board verification exposed a silent int8 kernel fault that no energy reading reveals.
+- The monitor re-fits its wake-up gate on the device from 1.4 s of healthy vibration. In a pre-registered
+  evaluation, this cut false alarms at an unseen load from 1.00 to 0.023 and the energy per window 4.7×.
 
 ---
 
 ## Contents
 
 1. [Overview](#overview)
-2. [Motivation](#motivation)
-3. [Key results](#key-results)
-4. [The TrueJoule framework](#the-truejoule-framework)
-5. [Results in detail](#results-in-detail)
-6. [Hardware and firmware](#hardware-and-firmware)
-7. [Datasets](#datasets)
-8. [Repository structure](#repository-structure)
-9. [Getting started](#getting-started)
-10. [Model selector](#model-selector)
-11. [Reproducibility and limitations](#reproducibility-and-limitations)
-12. [Team](#team) · [Citation](#citation) · [Acknowledgements](#acknowledgements) · [License](#license)
+2. [Background and motivation](#background-and-motivation)
+3. [Research questions](#research-questions)
+4. [Contributions](#contributions)
+5. [Key results](#key-results)
+6. [The TrueJoule framework](#the-truejoule-framework)
+7. [Results in detail](#results-in-detail)
+8. [Related work](#related-work)
+9. [Hardware and firmware](#hardware-and-firmware)
+10. [Datasets](#datasets)
+11. [Repository structure](#repository-structure)
+12. [Getting started](#getting-started)
+13. [Model selector](#model-selector)
+14. [Reproducibility and limitations](#reproducibility-and-limitations)
+15. [Future work](#future-work)
+16. [Glossary](#glossary)
+17. [Team](#team) · [Citation](#citation) · [Acknowledgements](#acknowledgements) · [License](#license)
 
 ## Overview
-
-Battery-powered vibration sensors that diagnose bearing faults on their own microcontroller could bring predictive
-maintenance to machines that will never be wired to a server. Whether such a sensor can be trusted rests on two
-quantities that deployments rarely establish: its **accuracy on bearings it has never seen**, and the **energy its
-board actually draws**.
 
 **TrueJoule** is a verified-deployment framework for TinyML condition monitors. Its rule is simple: a number may
 inform a design decision only if three things hold:
@@ -74,10 +99,22 @@ This repository contains the complete study:
 - every raw measurement window;
 - the scripts that generate each number, figure and table in the paper and on the website.
 
-## Motivation
+## Background and motivation
 
-A maintenance engineer can rely on an unattended monitor only if its behaviour after installation can be predicted
-before it is mounted. Four properties decide that, and common practice establishes none of them:
+**Why bearings.** Rolling-element bearings are among the most common causes of failure in rotating machines. Their
+damage shows up in the vibration spectrum weeks before a breakdown: a crack on the inner race, the outer race or a
+rolling ball produces impacts at characteristic frequencies that depend on the bearing geometry and the shaft speed.
+Vibration analysis is therefore the standard way to catch bearing faults early.
+
+**Why on the sensor.** The machines that would gain most from this, the pumps, fans and conveyors of small plants,
+are rarely instrumented, because cabling and cloud analytics cost more than the machine. A vibration sensor that
+diagnoses faults on its own microcontroller and runs for years on a battery changes that equation. TinyML, machine
+learning on microcontrollers with kilobytes of memory and milliwatts of power, has made such sensors technically
+feasible. What it has not yet made them is *predictable*.
+
+**Why that is hard.** A maintenance engineer can rely on an unattended monitor only if its behaviour after
+installation can be predicted before it is mounted. Four properties decide that, and common practice establishes
+none of them:
 
 | Property | What it requires | What deployments usually do |
 |---|---|---|
@@ -86,7 +123,39 @@ before it is mounted. Four properties decide that, and common practice establish
 | **Fidelity** | The board computes what the host computed | Host-side accuracy only, so the deployed firmware is never checked |
 | **Adaptation** | The node adjusts to its machine without labelled fault data | A gate trained once at the factory |
 
-TrueJoule turns each property into a measured quantity before it may influence a design choice.
+As a result, the choice between a tree, an MLP and a CNN, and the decision to add a wake-up stage, are usually made
+on numbers that do not describe the node that is finally installed. TrueJoule turns each of the four properties into a
+measured quantity before it may influence a design choice.
+
+## Research questions
+
+The study is organised around four questions, one per property:
+
+| | Question | Where it is answered |
+|---|---|---|
+| **RQ1** | Does the accuracy–energy–memory Pareto front, and the choice of model family, survive when evaluation leakage is removed step by step? | [Which models survive the evaluation ladder](#which-models-survive-the-evaluation-ladder) |
+| **RQ2** | Where does the energy of one on-device decision actually go: the feature front end or the classifier? | [Where the energy of a decision goes](#where-the-energy-of-a-decision-goes) |
+| **RQ3** | How well do chip-level estimates (cycle model × datasheet power) predict measured energy, and do they place models correctly on the Pareto front? | [Why the energy must be measured](#why-the-energy-must-be-measured) |
+| **RQ4** | Can a cheap wake-up gate adapt to the installed machine without fault data, and does the resulting two-stage monitor save energy on the board? | [The self-calibrating monitor on the board](#the-self-calibrating-monitor-on-the-board) |
+
+Board verification runs through all four: none of these questions has a meaningful answer if the board does not
+compute what the host computed.
+
+## Contributions
+
+1. **The TrueJoule framework.** A leakage-controlled evaluation ladder with a rank- and hypervolume-based test of
+   whether a design decision survives it, a bit-exact board verification gate, and an open INA219/ESP32 energy rig
+   that separates front-end and inference energy at a median repeat spread of 0.17 %.
+2. **A self-calibrating detect-then-diagnose monitor.** Its integer wake-up gate re-fits its model of the healthy
+   machine on the device from 1.4 s of vibration. It was evaluated on the board under a pre-registered protocol on two
+   datasets.
+3. **A measured accuracy–energy–memory frontier** of decision-tree, random-forest, MLP and fp32/int8 CNN models on
+   CWRU and Paderborn. It shows which conclusions survive bearing-disjoint evaluation, where the energy of a decision
+   is spent, and why chip-level estimates misplace models on the front.
+4. **Deployment faults that only verification or measurement revealed**, including an int8 kernel fault in the
+   Arduino TensorFlow Lite Micro port and its fix, condensed into five design guidelines.
+5. **An open release**: firmware, rig design, all 15,108 raw energy windows and the scripts that regenerate every
+   number and figure, plus an interactive [model selector](https://agnibha11.github.io/TinyML-Pareto/).
 
 ## Key results
 
@@ -406,6 +475,44 @@ Energy per window at 1 % fault prevalence; dashed line: stage-2 model alone.</su
 4. **Treat estimates as rankings, not budgets**, and treat the firmware image as a systematic.
 5. **Calibrate the wake-up gate on the installed machine.** A factory gate can cost more than no gate at all.
 
+## Related work
+
+TrueJoule draws on four strands of prior work.
+
+- **Leakage-aware evaluation in vibration diagnosis.** Hendriks et al. (2022) showed that CWRU accuracy falls from
+  about 95 % to about 53 % for the best CNN when fault sizes, rather than loads, are held out. Vieira et al. (2026)
+  proposed bearing-wise splits for four datasets and found that random forests beat CNNs on CWRU but not on
+  Paderborn. These studies run on workstations and do not consider what a model costs on a sensor.
+- **TinyML condition monitoring.** Deployed systems typically build one network for one board, evaluate it on random
+  or file-level splits, and cost it from a datasheet or a single power measurement. Reviews of the field name
+  energy-aware model selection as an open problem for maintenance applications.
+- **Energy measurement on microcontrollers.** MLPerf Tiny fixed the measurement-window rules that TrueJoule follows.
+  Jain et al. (2025) built measured Pareto fronts across Cortex-M cores, and Bartoli et al. (2025) showed that
+  pre-processing dominates keyword spotting. Both work on image and audio neural networks; neither covers vibration,
+  trees or leakage-free splits.
+- **Adaptive and cascaded inference.** Hierarchical inference and early-exit networks reduce average cost by running
+  a cheap stage first, and on-device learning adapts models after deployment. TrueJoule's monitor combines these
+  ideas in a narrow form: a gate whose only adaptation is a closed-form re-fit of its healthy-state statistics, cheap
+  enough to run once at installation, measured on the board together with the diagnosis stage it wakes.
+
+How TrueJoule compares with the closest systems (✓ present, ◐ partial, ✗ absent or not reported; FE = front-end
+energy reported separately; Gate = detect-then-diagnose stage measured on the device):
+
+| Work | Data | Platform | Split protocol | Energy | FE | Families | Board check | Gate |
+|---|---|---|---|---|---|---|---|---|
+| Hendriks et al. 2022 | CWRU | GPU | fault-size disjoint | ✗ | ✗ | CNN | ✗ | ✗ |
+| Vieira et al. 2026 | CWRU, PU, +2 | GPU | bearing-wise | ✗ | ✗ | RF, SVM, CNN | ✗ | ✗ |
+| WhisperNet (Shoba et al. 2026) | CWRU | STM32H7 | not stated | Joulescope, 1 model | ✗ | CNN | ✗ | ✗ |
+| Banerjee et al. 2026 | own motor | ESP32-C3 | file-contiguous | datasheet | ✗ | CNN | ✗ | ✗ |
+| El Boughardini et al. 2026 | 6 public | Teensy 4.1 | run-level group CV | Joulescope, 1 model | ✗ | CNN | ✗ | ✗ |
+| Gupta et al. 2026 | CWRU | ESP32-S3 | n/a (dataset) | INA219, NNs | ✗ | MLP, CNN | ✗ | ✗ |
+| LOPdM (Chen et al. 2023) | own rig | ESP32 | 5-fold CV | oscilloscope | ◐ | NN | ✗ | ✗ |
+| Muthumala et al. 2024 | acoustic emission | Nano 33 BLE | random | datasheet | ✓ | MLP | ✗ | ✗ |
+| Jain et al. 2025 | MLPerf Tiny | M0+/M4/M7 | benchmark | PPK | ✗ | NN | ✗ | ✗ |
+| **TrueJoule** | **CWRU, PU** | **Nano 33 BLE** | **window / recording / bearing** | **INA219, 80 models** | **✓** | **DT, RF, MLP, CNN** | **bit-exact** | **measured** |
+
+Full references are in [`paper/latex/references.bib`](paper/latex/references.bib).
+
 ## Hardware and firmware
 
 ### Energy rig
@@ -488,7 +595,8 @@ TinyML-Pareto/
 ├── ml/                 data preparation, splits, features, training, export, statistics, cascade design
 ├── configs/            one YAML per model configuration
 ├── models/             registry.csv and the exported models (.tflite, emlearn headers)
-├── handoff/            class map, feature spec, normalization constants, test vectors (ML -> firmware)
+├── handoff/            frozen artefacts shared by training and firmware: class map, feature specification,
+│                       normalization constants, gate parameters and verification test vectors
 ├── splits/             split definitions per protocol (README.md lists the sizes)
 ├── firmware/
 │   ├── bench/          benchmark firmware for the Nano 33 BLE: serial protocol, front ends, TFLM, emlearn, cascade
@@ -502,7 +610,7 @@ TinyML-Pareto/
 │                       Paderborn runner (pu/), website builder (make_selector.py)
 ├── results/            script-written outputs only: cwru/ and pu/ (same layout), vmcu/, vrig/, figs/
 ├── paper/latex/        the paper (IEEEtran); scripts/ generate every number and figure from results/
-├── docs/               website (model selector), monitor pre-registration, rig bring-up, related-work notes
+├── docs/               website (model selector), monitor pre-registration, energy-rig bring-up log
 └── tests/              host-side tests (pytest)
 ```
 
